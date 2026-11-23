@@ -14,6 +14,7 @@ import com.library.service.LoanManager;
 import com.library.service.LogManager;
 import com.library.service.RecommendationManager;
 import com.library.service.UserManager;
+import com.library.service.Weather;
 import com.library.util.SysOperationExcept;
 
 import java.time.LocalDate;
@@ -61,15 +62,17 @@ public class OperationUI {
 
         while (true) {
             System.out.println("\n================ 图书馆管理系统 ================");
-            System.out.println("1. 注册");
-            System.out.println("2. 登录");
-            System.out.println("3. 退出");
+            System.out.println("1.用户注册");
+            System.out.println("2.用户登录");
+            System.out.println("3.天气查询");
+            System.out.println("0.退出");
             int choice = InputData.readInt("请选择操作: ");
             try {
                 switch (choice) {
                     case 1 -> register();
                     case 2 -> login();
-                    case 3 -> {
+                    case 3 -> new Weather().showWeather();
+                    case 0 -> {
                         System.out.println("感谢使用，再见！");
                         return;
                     }
