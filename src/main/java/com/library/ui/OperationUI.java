@@ -135,6 +135,7 @@ public class OperationUI {
         if ((int) result.get("code") != 200) {
             throw new SysOperationExcept((String) result.get("message"));
         }
+        logManager.log(username, "注册", "用户[" + username + "/" + User.roleLabelOf(role) + "]");
         System.out.println("注册成功，请登录。");
     }
 
@@ -157,7 +158,7 @@ public class OperationUI {
             userManager.logout();
             throw new SysOperationExcept("登录失败：角色选择与账户不匹配。");
         }
-        logManager.log("[" + user.getUsername() + "] 登录系统");
+        logManager.log(user.getUsername(), "登录", opInfo(user, ""));
         System.out.println("登录成功，欢迎您，" + user);
         showRoleMenuAndExecute(user);
     }
@@ -183,7 +184,7 @@ public class OperationUI {
             System.out.println("0. 退出登录");
             int choice = InputData.readInt("请选择操作: ");
             if (choice == 0) {
-                logManager.log("[" + user.getUsername() + "] 退出登录");
+                logManager.log(user.getUsername(), "退出登录", opInfo(user, ""));
                 userManager.logout();
                 currentUser = null;
                 System.out.println("已退出登录。");
@@ -243,7 +244,7 @@ public class OperationUI {
             }
             Book book = bookManager.addBook(title, author, type, publisher, days, price, stock);
             System.out.println("添加成功: " + book);
-            logManager.log("[" + currentUser.getUsername() + "] 添加图书《" + title + "》");
+            logManager.log(currentUser.getUsername(), "添加图书", opInfo(currentUser, "添加图书《" + title + "》"));
             System.out.println("\n添加后的图书列表（新图书在第一行）：");
             printBooks(bookManager.searchBooks(""));
         }
@@ -261,7 +262,7 @@ public class OperationUI {
         System.out.println(msg);
         if (msg.startsWith("废弃成功")) {
             Book book = bookManager.findBook(bookId);
-            logManager.log("[" + currentUser.getUsername() + "] 废弃图书《" + book.getTitle() + "》");
+            logManager.log(currentUser.getUsername(), "废弃图书", opInfo(currentUser, "废弃图书《" + book.getTitle() + "》"));
         }
     }
 
@@ -290,7 +291,7 @@ public class OperationUI {
             System.out.println("修改失败：图书不存在。");
         } else {
             System.out.println("修改成功: " + book);
-            logManager.log("[" + currentUser.getUsername() + "] 编辑图书《" + book.getTitle() + "》");
+            logManager.log(currentUser.getUsername(), "编辑图书", opInfo(currentUser, "编辑图书《" + book.getTitle() + "》"));
         }
     }
 
@@ -324,7 +325,7 @@ public class OperationUI {
                         System.out.println("新增失败：图书不存在或已废弃。");
                     } else {
                         System.out.println("新增成功: " + copy + "，当前库存:" + bookManager.findBook(bookId).getStock());
-                        logManager.log("[" + currentUser.getUsername() + "] 为《" + book.getTitle() + "》新增副本#" + copy.getCopyId());
+                        logManager.log(currentUser.getUsername(), "新增副本", opInfo(currentUser, "为《" + book.getTitle() + "》新增副本#" + copy.getCopyId()));
                     }
                 }
                 case 2 -> {
@@ -334,7 +335,7 @@ public class OperationUI {
                     String msg = bookManager.changeCopyStatus(bookId, copyId, status);
                     System.out.println(msg);
                     if (msg.startsWith("修改成功")) {
-                        logManager.log("[" + currentUser.getUsername() + "] 修改《" + book.getTitle() + "》副本#" + copyId + " 状态为" + status);
+                        logManager.log(currentUser.getUsername(), "修改副本状态", opInfo(currentUser, "修改《" + book.getTitle() + "》副本#" + copyId + " 状态为" + status));
                     }
                 }
                 case 0 -> {
@@ -368,7 +369,7 @@ public class OperationUI {
             } else {
                 System.out.println("借阅成功: " + loanManager.describeLoan(loan));
                 Book b = bookManager.findBook(bookId);
-                logManager.log("[" + currentUser.getUsername() + "] 借阅《" + b.getTitle() + "》(副本#" + loan.getCopyId() + ")");
+                logManager.log(currentUser.getUsername(), "借书", opInfo(currentUser, "借阅《" + b.getTitle() + "》(副本#" + loan.getCopyId() + ")"));
                 System.out.println("\n我的未还借阅：");
                 printLoans(loanManager.getUnreturnedLoansByUser(currentUser.getId()));
             }
@@ -392,8 +393,8 @@ public class OperationUI {
                 System.out.println("归还成功: " + loanManager.describeLoan(loan));
                 Book b = bookManager.findBook(loan.getBookId());
                 String fineInfo = loan.getFine() > 0 ? "，逾期罚款" + loan.getFine() + "元" : "";
-                logManager.log("[" + currentUser.getUsername() + "] 归还《" + (b == null ? "未知图书" : b.getTitle())
-                        + "》(副本#" + copyId + ")" + fineInfo);
+                logManager.log(currentUser.getUsername(), "还书", opInfo(currentUser,
+                        "归还《" + (b == null ? "未知图书" : b.getTitle()) + "》(副本#" + copyId + ")" + fineInfo));
             }
         }
     }
@@ -489,7 +490,7 @@ public class OperationUI {
         String author = InputData.readString("请输入作者: ");
         Recommendation r = recommendationManager.add(title, author, currentUser);
         System.out.println("推荐成功: " + r);
-        logManager.log("[" + currentUser.getUsername() + "] 推荐图书《" + title + "》");
+        logManager.log(currentUser.getUsername(), "推荐图书", opInfo(currentUser, "推荐图书《" + title + "》"));
     }
 
     /** 审阅推荐图书（管理员） */
@@ -512,11 +513,17 @@ public class OperationUI {
         String msg = recommendationManager.review(id, "通过".equals(result));
         System.out.println(msg);
         if (msg.startsWith("审阅完成")) {
-            logManager.log("[" + currentUser.getUsername() + "] 审阅推荐#" + id + "：" + result);
+            logManager.log(currentUser.getUsername(), "审阅推荐", opInfo(currentUser, "审阅推荐#" + id + "：" + result));
         }
     }
 
     // ==================== 打印辅助 ====================
+
+    /** 生成日志的操作信息：用户[用户名/角色] 详情 */
+    private static String opInfo(User user, String detail) {
+        return "用户[" + user.getUsername() + "/" + user.getRoleLabel() + "]"
+                + (detail.isEmpty() ? "" : " " + detail);
+    }
 
     private static void printBooks(List<Book> list) {
         if (list.isEmpty()) {

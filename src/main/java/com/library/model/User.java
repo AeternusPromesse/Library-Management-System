@@ -72,6 +72,28 @@ public class User extends Base {
         this.role = role;
     }
 
+    /** 角色的中文名称 */
+    public static String roleLabelOf(String role) {
+        if (ROLE_ADMIN.equals(role)) {
+            return "管理员";
+        }
+        if (ROLE_STUDENT.equals(role)) {
+            return "学生";
+        }
+        if (ROLE_TEACHER.equals(role)) {
+            return "教师";
+        }
+        if (ROLE_OPERATOR.equals(role)) {
+            return "操作员";
+        }
+        return role;
+    }
+
+    /** 当前用户的角色中文名称 */
+    public String getRoleLabel() {
+        return roleLabelOf(role);
+    }
+
     public LocalDateTime getLoginTime() {
         return loginTime;
     }

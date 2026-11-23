@@ -59,7 +59,8 @@ public final class JsonUtil {
         try (Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
             List<T> list = GSON.fromJson(reader, type);
             return list == null ? new ArrayList<>() : list;
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
+            // 文件不存在、损坏或格式不兼容时返回空列表
             System.err.println("读取数据失败: " + e.getMessage());
             return new ArrayList<>();
         }
