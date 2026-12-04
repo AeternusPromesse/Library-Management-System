@@ -1,5 +1,6 @@
 package com.library.ui;
 
+import com.library.dao.DBInit;
 import com.library.model.Admin;
 import com.library.model.Book;
 import com.library.model.BookCopy;
@@ -54,6 +55,14 @@ public class OperationUI {
 
     /** 项目启动方法：1、注册；2、登陆；3、退出 */
     public static void start() {
+        // 首次运行自动创建 Library 数据库与 4 张表
+        try {
+            new DBInit().init();
+        } catch (Exception e) {
+            System.err.println("无法连接 MySQL 数据库：" + e.getMessage());
+            System.err.println("请检查 MySQL 服务是否启动，以及 data/mysql.properties 中的连接配置。");
+            return;
+        }
         logManager = new LogManager();
         userManager = new UserManager(logManager);
         bookManager = new BookManager();

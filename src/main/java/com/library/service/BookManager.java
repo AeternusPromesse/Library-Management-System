@@ -1,33 +1,48 @@
 package com.library.service;
 
-import com.google.gson.reflect.TypeToken;
+import com.library.dao.BookCopyDAO;
+import com.library.dao.BookDAO;
 import com.library.model.Book;
 import com.library.model.BookCopy;
-import com.library.util.JsonUtil;
 
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * 图书信息数据管理类：图书的新增、查询、废弃、编辑、副本编辑，并持久化到 JSON 文件。
+ * 图书信息数据管理类：图书的新增、查询、废弃、编辑、副本编辑，数据持久化到 MySQL 数据库。
  */
 public class BookManager {
 
-    private final Path booksFile;
+    private final BookDAO bookDAO = new BookDAO();
+    private final BookCopyDAO bookCopyDAO = new BookCopyDAO();
 
     private List<Book> books = new ArrayList<>();
     private int nextBookId = 1;
     private int nextCopyId = 1;
 
     public BookManager() {
-        booksFile = Paths.get(System.getProperty("user.dir"), "data", "books.json");
-        books = JsonUtil.loadList(booksFile, new TypeToken<List<Book>>() {}.getType());
-        if (books.isEmpty()) {
-            books = init10Books();
-            save();
+        try {
+            books = bookDAO.findAll();
+            List<BookCopy> copies = bookCopyDAO.findAll();
+            for (BookCopy c : copies) {
+                Book b = books.stream().filter(x -> x.getId() == c.getBookId()).findFirst().orElse(null);
+                if (b != null) {
+                    b.addCopy(c);
+                }
+            }
+            if (books.isEmpty()) {
+                books = init10Books();
+                for (Book b : books) {
+                    bookDAO.insert(b);
+                    for (BookCopy c : b.getBookCopies()) {
+                        bookCopyDAO.insert(c);
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("读取图书数据失败: " + e.getMessage(), e);
         }
         nextBookId = books.stream().mapToInt(Book::getId).max().orElse(0) + 1;
         int maxCopyId = 0;
@@ -52,7 +67,14 @@ public class BookManager {
             book.addCopy(new BookCopy(nextCopyId++, book.getId()));
         }
         books.add(0, book); // 新图书显示在列表第一行
-        save();
+        try {
+            bookDAO.insert(book);
+            for (BookCopy c : book.getBookCopies()) {
+                bookCopyDAO.insert(c);
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("保存图书失败: " + e.getMessage(), e);
+        }
         return book;
     }
 
@@ -101,7 +123,11 @@ public class BookManager {
         }
         book.setStatus(Book.STATUS_DISCARDED);
         book.update();
-        save();
+        try {
+            bookDAO.discard(bookId);
+        } catch (SQLException e) {
+            throw new RuntimeException("废弃图书失败: " + e.getMessage(), e);
+        }
         return "废弃成功：《" + book.getTitle() + "》已标记为已废弃，借阅记录保留";
     }
 
@@ -122,7 +148,11 @@ public class BookManager {
         book.setDays(days);
         book.setPrice(price);
         book.update();
-        save();
+        try {
+            bookDAO.update(book);
+        } catch (SQLException e) {
+            throw new RuntimeException("保存图书失败: " + e.getMessage(), e);
+        }
         return book;
     }
 
@@ -136,7 +166,12 @@ public class BookManager {
         book.addCopy(copy);
         book.refreshStock();
         book.update();
-        save();
+        try {
+            bookCopyDAO.insert(copy);
+            bookDAO.update(book);
+        } catch (SQLException e) {
+            throw new RuntimeException("保存副本失败: " + e.getMessage(), e);
+        }
         return copy;
     }
 
@@ -163,12 +198,13 @@ public class BookManager {
         copy.update();
         book.refreshStock();
         book.update();
-        save();
+        try {
+            bookCopyDAO.update(copy);
+            bookDAO.update(book);
+        } catch (SQLException e) {
+            throw new RuntimeException("保存副本状态失败: " + e.getMessage(), e);
+        }
         return "修改成功：副本#" + copyId + " 状态已改为「" + newStatus + "」，当前库存:" + book.getStock();
-    }
-
-    public void save() {
-        JsonUtil.save(booksFile, books);
     }
 
     /**

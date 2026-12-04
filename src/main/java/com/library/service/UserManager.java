@@ -1,15 +1,13 @@
 package com.library.service;
 
-import com.google.gson.reflect.TypeToken;
+import com.library.dao.UserDAO;
 import com.library.model.Admin;
 import com.library.model.Operator;
 import com.library.model.Student;
 import com.library.model.Teacher;
 import com.library.model.User;
-import com.library.util.JsonUtil;
 
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -19,12 +17,12 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * 用户信息数据管理类：用户的增删改查、注册验证、登录验证，并持久化到 JSON 文件。
+ * 用户信息数据管理类：用户的增删改查、注册验证、登录验证，数据持久化到 MySQL 数据库。
  */
 public class UserManager {
 
     private final LogManager logManager;
-    private final Path usersFile;
+    private final UserDAO userDAO = new UserDAO();
 
     private List<User> users = new ArrayList<>();
     private int nextUserId = 1;
@@ -32,11 +30,16 @@ public class UserManager {
 
     public UserManager(LogManager logManager) {
         this.logManager = logManager;
-        usersFile = Paths.get(System.getProperty("user.dir"), "data", "users.json");
-        users = JsonUtil.loadList(usersFile, new TypeToken<List<User>>() {}.getType());
-        if (users.isEmpty()) {
-            users = initUsers();
-            save();
+        try {
+            users = userDAO.findAll();
+            if (users.isEmpty()) {
+                users = initUsers();
+                for (User u : users) {
+                    userDAO.insert(u);
+                }
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("读取用户数据失败: " + e.getMessage(), e);
         }
         nextUserId = users.stream().mapToInt(User::getId).max().orElse(0) + 1;
     }
@@ -60,7 +63,11 @@ public class UserManager {
         }
         user.setId(nextUserId++);
         users.add(user);
-        save();
+        try {
+            userDAO.insert(user);
+        } catch (SQLException e) {
+            throw new RuntimeException("保存用户失败: " + e.getMessage(), e);
+        }
         result.put("code", 200);
         result.put("message", "注册成功");
         return result;
@@ -69,24 +76,36 @@ public class UserManager {
     /**
      * 登录验证：用户名和密码匹配则返回 {code:200, message:"登录成功", user:用户对象}，
      * 同时设置登录时间与当前登录用户；失败返回 code=500。
+     * 先通过 UserDAO 在数据库中验证，再同步内存与登录时间。
      */
     public Map<String, Object> loginCheck(String name, String password) {
         Map<String, Object> result = new HashMap<>();
-        User user = users.stream()
-                .filter(u -> u.getUsername().equals(name) && u.getPassword().equals(password))
-                .findFirst().orElse(null);
+        User user;
+        try {
+            user = userDAO.verify(name, password);
+        } catch (SQLException e) {
+            throw new RuntimeException("登录验证失败: " + e.getMessage(), e);
+        }
         if (user == null) {
             result.put("code", 500);
             result.put("message", "登录失败：用户名或密码错误");
             return result;
         }
-        user.setLoginTime(LocalDateTime.now());
-        user.update();
-        currentUser = user;
-        save();
+        // 用数据库中的记录替换内存中的同名对象，保证登录时间等信息一致
+        User fresh = user;
+        users.removeIf(u -> u.getId() == fresh.getId());
+        users.add(fresh);
+        fresh.setLoginTime(LocalDateTime.now());
+        fresh.update();
+        currentUser = fresh;
+        try {
+            userDAO.update(fresh);
+        } catch (SQLException e) {
+            throw new RuntimeException("保存登录信息失败: " + e.getMessage(), e);
+        }
         result.put("code", 200);
         result.put("message", "登录成功");
-        result.put("user", user);
+        result.put("user", fresh);
         return result;
     }
 
@@ -123,10 +142,6 @@ public class UserManager {
 
     public List<User> getAllUsers() {
         return new ArrayList<>(users);
-    }
-
-    public void save() {
-        JsonUtil.save(usersFile, users);
     }
 
     /**

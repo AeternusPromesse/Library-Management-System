@@ -1,14 +1,13 @@
 package com.library.service;
 
-import com.google.gson.reflect.TypeToken;
+import com.library.dao.BookCopyDAO;
+import com.library.dao.LoanDAO;
 import com.library.model.Book;
 import com.library.model.BookCopy;
 import com.library.model.Loan;
 import com.library.model.User;
-import com.library.util.JsonUtil;
 
-import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.sql.SQLException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -17,11 +16,12 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * 借阅记录数据管理类：借书、还书、各类查询与统计，并持久化到 JSON 文件。
+ * 借阅记录数据管理类：借书、还书、各类查询与统计，数据持久化到 MySQL 数据库。
  */
 public class LoanManager {
 
-    private final Path loansFile;
+    private final LoanDAO loanDAO = new LoanDAO();
+    private final BookCopyDAO bookCopyDAO = new BookCopyDAO();
     private final UserManager userManager;
     private final BookManager bookManager;
 
@@ -31,11 +31,16 @@ public class LoanManager {
     public LoanManager(UserManager userManager, BookManager bookManager) {
         this.userManager = userManager;
         this.bookManager = bookManager;
-        loansFile = Paths.get(System.getProperty("user.dir"), "data", "loans.json");
-        loans = JsonUtil.loadList(loansFile, new TypeToken<List<Loan>>() {}.getType());
-        if (loans.isEmpty()) {
-            loans = initDemoLoans();
-            save();
+        try {
+            loans = loanDAO.findAll();
+            if (loans.isEmpty()) {
+                loans = initDemoLoans();
+                for (Loan l : loans) {
+                    loanDAO.insert(l);
+                }
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("读取借阅数据失败: " + e.getMessage(), e);
         }
         nextLoanId = loans.stream().mapToInt(Loan::getId).max().orElse(0) + 1;
     }
@@ -60,8 +65,12 @@ public class LoanManager {
         Loan loan = new Loan(nextLoanId++, bookId, userId, copy.getCopyId(),
                 today, today.plusDays(book.getDays()));
         loans.add(loan);
-        save();
-        bookManager.save();
+        try {
+            bookCopyDAO.update(copy);
+            loanDAO.insert(loan);
+        } catch (SQLException e) {
+            throw new RuntimeException("保存借阅记录失败: " + e.getMessage(), e);
+        }
         return loan;
     }
 
@@ -77,20 +86,28 @@ public class LoanManager {
         }
         loan.returnBook(); // 设置归还日期并计算逾期罚款
         Book book = bookManager.findBook(loan.getBookId());
+        BookCopy returnedCopy = null;
         if (book != null) {
             if (book.getBookCopies() != null) {
-                book.getBookCopies().stream()
+                returnedCopy = book.getBookCopies().stream()
                         .filter(c -> c.getCopyId() == copyId)
                         .findFirst()
-                        .ifPresent(c -> {
-                            c.returnCopy();
-                            c.update();
-                        });
+                        .orElse(null);
+                if (returnedCopy != null) {
+                    returnedCopy.returnCopy();
+                    returnedCopy.update();
+                }
             }
             book.update();
-            bookManager.save();
         }
-        save();
+        try {
+            loanDAO.update(loan);
+            if (returnedCopy != null) {
+                bookCopyDAO.update(returnedCopy);
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException("保存归还记录失败: " + e.getMessage(), e);
+        }
         return loan;
     }
 
@@ -218,10 +235,6 @@ public class LoanManager {
                 l.getId(), book, l.getCopyId(), user, l.getBorrowDate(), l.getDueDate(), status);
     }
 
-    public void save() {
-        JsonUtil.save(loansFile, loans);
-    }
-
     // ==================== 初始化演示数据 ====================
 
     /**
@@ -251,15 +264,18 @@ public class LoanManager {
         list.add(l4);
         // 借阅中：昨天借出
         list.add(new Loan(5, 3, teacher.getId(), 11, today.minusDays(1), today.minusDays(1).plusDays(30)));
-        // 标记对应副本为已借出
-        markCopyBorrowed(1, 1, true);
-        markCopyBorrowed(2, 6, true);
-        markCopyBorrowed(3, 11, true);
-        bookManager.save();
+        // 标记对应副本为已借出（入库时由 BookCopyDAO 更新）
+        try {
+            markCopyBorrowed(1, 1, true);
+            markCopyBorrowed(2, 6, true);
+            markCopyBorrowed(3, 11, true);
+        } catch (SQLException e) {
+            throw new RuntimeException("初始化借阅数据失败: " + e.getMessage(), e);
+        }
         return list;
     }
 
-    private void markCopyBorrowed(int bookId, int copyId, boolean borrowed) {
+    private void markCopyBorrowed(int bookId, int copyId, boolean borrowed) throws SQLException {
         Book book = bookManager.findBook(bookId);
         if (book == null || book.getBookCopies() == null) {
             return;
@@ -267,6 +283,16 @@ public class LoanManager {
         book.getBookCopies().stream()
                 .filter(c -> c.getCopyId() == copyId)
                 .findFirst()
-                .ifPresent(c -> c.setBorrowed(borrowed));
+                .ifPresent(c -> {
+                    c.setBorrowed(borrowed);
+                    c.update();
+                });
+        // 内存与数据库保持一致
+        BookCopy copy = bookCopyDAO.findByCopyId(copyId);
+        if (copy != null) {
+            copy.setBorrowed(borrowed);
+            copy.update();
+            bookCopyDAO.update(copy);
+        }
     }
 }
